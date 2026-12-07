@@ -124,7 +124,33 @@ async function fetchBlob() {
   }
 }
 
-// ---------- fingerprint (WebAuthn passkey with the PRF extension)
+// ---------- fingerprint, Android app: the native MoneyBio plugin keeps the data key encrypted with an Android
+// Keystore key that only opens after a fingerprint (BiometricPrompt, strong biometrics).
+const NativeBio = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins.MoneyBio : null;
+async function setupBioNative() {
+  $("bioErr").textContent = "";
+  try {
+    const raw = await crypto.subtle.exportKey("raw", dataKey);
+    await NativeBio.enroll({ secret: b64(raw) });
+    store.set("money-bio", JSON.stringify({ native: true }));
+    $("bioSetup").hidden = true;
+  } catch (e) { $("bioErr").textContent = String(e.message || e); }
+}
+let bioBusy = false;
+async function unlockBioNative() {
+  if (bioBusy || dataKey) return;
+  bioBusy = true; $("lockErr").textContent = "";
+  try {
+    const { secret } = await NativeBio.unlock();
+    await unlocked(await crypto.subtle.importKey("raw", unb64(secret), "AES-GCM", true, ["decrypt"]));
+  } catch (e) {
+    const m = String(e.message || e);
+    if (/changed|not set up/i.test(m)) { store.del("money-bio"); $("bioBtn").hidden = true; }
+    $("lockErr").textContent = m;
+  } finally { bioBusy = false; }
+}
+
+// ---------- fingerprint, website: WebAuthn passkey with the PRF extension
 const bioRecord = () => { try { return JSON.parse(store.get("money-bio")); } catch { return null; } };
 async function prfSecret(credId) {
   const a = await navigator.credentials.get({ publicKey: {
@@ -135,6 +161,7 @@ async function prfSecret(credId) {
   return crypto.subtle.importKey("raw", out.results.first, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 async function setupBio() {
+  if (NativeBio) return setupBioNative();
   $("bioErr").textContent = "";
   try {
     const cred = await navigator.credentials.create({ publicKey: {
@@ -156,6 +183,7 @@ async function setupBio() {
 }
 async function unlockBio() {
   const rec = bioRecord(); if (!rec) return;
+  if (NativeBio) return unlockBioNative();
   $("lockErr").textContent = "";
   try {
     const wrapKey = await prfSecret(rec.credId);
@@ -184,7 +212,7 @@ async function unlockPass(ev) {
 async function unlocked(key) {
   dataKey = key; $("pass").value = ""; $("lockErr").textContent = "";
   $("lock").hidden = true; $("app").hidden = false;
-  $("bioSetup").hidden = !!bioRecord() || !window.PublicKeyCredential;
+  $("bioSetup").hidden = !!bioRecord() || !(NativeBio || window.PublicKeyCredential);
   await refresh();
 }
 function lock() {
@@ -192,10 +220,19 @@ function lock() {
   $("app").hidden = true; $("lock").hidden = false;
   $("bioBtn").hidden = !bioRecord();
 }
-document.addEventListener("visibilitychange", () => {
+// Timers can be paused while the app is in the background, so also check the elapsed time when it comes back.
+// The Android app sends moneyhide/moneyshow from the activity's onStop/onStart.
+let hiddenAt = 0;
+function wentAway() { clearTimeout(hideTimer); hiddenAt = Date.now(); if (dataKey) hideTimer = setTimeout(lock, LOCK_AFTER_MS); }
+function cameBack() {
   clearTimeout(hideTimer);
-  if (document.hidden && dataKey) hideTimer = setTimeout(lock, LOCK_AFTER_MS);
-});
+  if (dataKey && hiddenAt && Date.now() - hiddenAt >= LOCK_AFTER_MS) lock();
+  hiddenAt = 0;
+  if (!dataKey && bioRecord() && NativeBio) setTimeout(unlockBio, 300);
+}
+document.addEventListener("visibilitychange", () => (document.hidden ? wentAway() : cameBack()));
+window.addEventListener("moneyhide", wentAway);
+window.addEventListener("moneyshow", cameBack);
 
 // ---------- view
 async function refresh() {
@@ -244,8 +281,8 @@ $("bioBtn").addEventListener("click", unlockBio);
 $("bioSetupBtn").addEventListener("click", setupBio);
 $("lockBtn").addEventListener("click", lock);
 $("refreshBtn").addEventListener("click", refresh);
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-if (!matchMedia("(display-mode: standalone)").matches) $("installHint").textContent = "Tip: in Chrome's menu, choose \"Add to Home screen\" or \"Install app\" to get a Money icon.";
+if (!NativeBio && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if (!NativeBio && !matchMedia("(display-mode: standalone)").matches) $("installHint").textContent = "Tip: in Chrome's menu, choose \"Add to Home screen\" or \"Install app\" to get a Money icon.";
 lock();
 if (bioRecord()) setTimeout(() => unlockBio(), 300);
 </script>
