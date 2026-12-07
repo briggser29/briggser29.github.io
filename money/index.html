@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Briggs Money</title>
+<meta name="theme-color" content="#155e48">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root { --bg:#f4f6f5; --card:#fff; --text:#17201c; --muted:#5d6b65; --line:#dfe5e2; --accent:#155e48; --accent-text:#fff;
+          --good:#166534; --warn:#9a3412; --bad:#b91c1c; --bar:#cfe0d8; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --bg:#0f1412; --card:#18201d; --text:#e7ece9; --muted:#9aa8a2; --line:#2a3531; --accent:#2f8f6f; --accent-text:#fff;
+    --good:#7fd1a2; --warn:#f0a070; --bad:#f28b82; --bar:#24352e; } }
+  :root[data-theme="dark"] { --bg:#0f1412; --card:#18201d; --text:#e7ece9; --muted:#9aa8a2; --line:#2a3531; --accent:#2f8f6f;
+    --accent-text:#fff; --good:#7fd1a2; --warn:#f0a070; --bad:#f28b82; --bar:#24352e; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:560px; margin:0 auto; padding:max(16px, env(safe-area-inset-top)) 16px 48px; }
+  [hidden] { display:none !important; }
+  h1 { font-size:1.35rem; margin:4px 0 0; } .sub { color:var(--muted); font-size:.9rem; margin:2px 0 16px; }
+  .top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:12px; }
+  .card h2 { font-size:.95rem; margin:0 0 10px; color:var(--muted); font-weight:600; letter-spacing:.01em; }
+  .big { font-size:2.2rem; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.1; }
+  .good { color:var(--good); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  .row { display:flex; justify-content:space-between; gap:12px; padding:7px 0; border-top:1px solid var(--line); font-variant-numeric:tabular-nums; }
+  .row:first-of-type { border-top:0; } .row span:first-child { min-width:0; overflow-wrap:anywhere; } .row b { white-space:nowrap; }
+  .muted { color:var(--muted); font-size:.88rem; }
+  .bar { height:6px; background:var(--bar); border-radius:3px; margin:4px 0 2px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--accent); border-radius:3px; }
+  .bar i.over { background:var(--warn); }
+  button { font:inherit; font-weight:600; border:0; border-radius:10px; padding:12px 16px; cursor:pointer; background:var(--accent); color:var(--accent-text); width:100%; }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); width:auto; padding:8px 12px; font-size:.9rem; }
+  input { font:inherit; font-size:1.2rem; letter-spacing:.12em; text-transform:uppercase; width:100%; padding:12px; border-radius:10px;
+          border:1px solid var(--line); background:var(--card); color:var(--text); margin:8px 0; text-align:center; }
+  .lock { text-align:center; padding-top:12vh; } .lock .card { text-align:left; }
+  .err { color:var(--bad); font-size:.9rem; min-height:1.2em; }
+  .pill { display:inline-block; font-size:.75rem; padding:1px 8px; border-radius:99px; border:1px solid var(--line); color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <!-- Locked -->
+  <section id="lock" class="lock">
+    <h1>Briggs Money</h1>
+    <p class="sub">Locked. Your numbers are encrypted until you unlock.</p>
+    <div class="card">
+      <button id="bioBtn" hidden>Unlock with fingerprint</button>
+      <form id="passForm">
+        <label class="muted" for="pass">Passcode</label>
+        <input id="pass" autocomplete="current-password" inputmode="text" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
+        <button type="submit" id="passBtn">Unlock</button>
+      </form>
+      <p class="err" id="lockErr"></p>
+    </div>
+    <p class="muted" id="installHint"></p>
+  </section>
+
+  <!-- Unlocked -->
+  <section id="app" hidden>
+    <div class="top">
+      <div><h1>Briggs Money</h1><p class="sub" id="asof"></p></div>
+      <div style="display:flex;gap:6px"><button class="ghost" id="refreshBtn">Refresh</button><button class="ghost" id="lockBtn">Lock</button></div>
+    </div>
+    <div class="card" id="bioSetup" hidden>
+      <h2>Unlock with your fingerprint next time?</h2>
+      <button id="bioSetupBtn">Turn on fingerprint unlock</button>
+      <p class="err" id="bioErr"></p>
+    </div>
+    <div id="view"></div>
+  </section>
+</main>
+<script>
+"use strict";
+/* Data: one ENCRYPTED snapshot that the PC builds (Finance Dashboard/scripts/16_phone_snapshot.js) twice a day.
+   This page fetches the ciphertext, and decrypts it only after you unlock: with the passcode (PBKDF2-SHA256 ->
+   AES-256-GCM key) or with a fingerprint (a passkey's PRF secret unwraps a saved copy of that key).
+   Nothing readable is stored on the phone or the server; the decrypted numbers live only in memory and are dropped
+   when you lock or leave the app for a minute. */
+const SNAPSHOT_URL = "https://sqkhcvjocwkqvufhembx.supabase.co/rest/v1/rpc/phone_blob";
+const ANON_KEY = "sb_publishable_hfFsVsBhOpnGk7qIKIIv-g_ueWbr53-";  // public key; it can only fetch the ciphertext
+const PRF_SALT = new TextEncoder().encode("briggs-money/fingerprint-unlock/v1".padEnd(32, ".")).slice(0, 32);
+const LOCK_AFTER_MS = 60 * 1000;
+const $ = (id) => document.getElementById(id);
+const b64 = (u8) => btoa(String.fromCharCode(...new Uint8Array(u8)));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+                set(k, v) { try { localStorage.setItem(k, v); } catch {} }, del(k) { try { localStorage.removeItem(k); } catch {} } };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const money = (n) => (n < 0 ? "-$" : "$") + Math.abs(Math.round(n)).toLocaleString("en-US");
+const cents = (n) => (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const day = (s) => new Date(s + "T12:00:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+
+let dataKey = null, snap = null, hideTimer = null;
+
+// ---------- crypto
+async function keyFromPass(pass, blob) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", salt: unb64(blob.salt), iterations: blob.iter, hash: "SHA-256" },
+    base, { name: "AES-GCM", length: 256 }, true, ["decrypt"]);
+}
+async function open(key, blob) {
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(blob.iv) }, key, unb64(blob.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+const normPass = (s) => (s.toUpperCase().replace(/[^A-Z0-9]/g, "").match(/.{1,4}/g) || []).join("-");
+
+// ---------- ciphertext: network first, last good copy as fallback (it is encrypted either way)
+async function fetchBlob() {
+  try {
+    const r = await fetch(SNAPSHOT_URL, { method: "POST", headers: { apikey: ANON_KEY, "Content-Type": "application/json" }, body: "{}", cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const blob = await r.json();
+    if (!blob || !blob.ct) throw new Error("no snapshot yet");
+    store.set("money-blob", JSON.stringify(blob));
+    return { blob, fresh: true };
+  } catch (e) {
+    const saved = store.get("money-blob");
+    if (saved) return { blob: JSON.parse(saved), fresh: false, error: String(e.message || e) };
+    throw e;
+  }
+}
+
+// ---------- fingerprint (WebAuthn passkey with the PRF extension)
+const bioRecord = () => { try { return JSON.parse(store.get("money-bio")); } catch { return null; } };
+async function prfSecret(credId) {
+  const a = await navigator.credentials.get({ publicKey: {
+    challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname, userVerification: "required", timeout: 60000,
+    allowCredentials: [{ type: "public-key", id: unb64(credId) }], extensions: { prf: { eval: { first: PRF_SALT } } } } });
+  const out = a.getClientExtensionResults().prf;
+  if (!out || !out.results || !out.results.first) throw new Error("This phone's fingerprint passkeys can't unlock encrypted data (no PRF support).");
+  return crypto.subtle.importKey("raw", out.results.first, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+async function setupBio() {
+  $("bioErr").textContent = "";
+  try {
+    const cred = await navigator.credentials.create({ publicKey: {
+      rp: { name: "Briggs Money", id: location.hostname }, challenge: crypto.getRandomValues(new Uint8Array(32)),
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "Briggs Money", displayName: "Briggs Money" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], timeout: 60000,
+      authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "preferred", userVerification: "required" },
+      extensions: { prf: { eval: { first: PRF_SALT } } } } });
+    const ext = cred.getClientExtensionResults().prf;
+    if (ext && ext.enabled === false) throw new Error("This phone can't use a fingerprint to unlock encrypted data. Keep using the passcode.");
+    const credId = b64(cred.rawId);
+    const wrapKey = await prfSecret(credId);                 // asks for the fingerprint once more
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const raw = await crypto.subtle.exportKey("raw", dataKey);
+    const wrapped = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrapKey, raw);
+    store.set("money-bio", JSON.stringify({ credId, iv: b64(iv), wrapped: b64(wrapped) }));
+    $("bioSetup").hidden = true;
+  } catch (e) { $("bioErr").textContent = e.name === "NotAllowedError" ? "Cancelled." : String(e.message || e); }
+}
+async function unlockBio() {
+  const rec = bioRecord(); if (!rec) return;
+  $("lockErr").textContent = "";
+  try {
+    const wrapKey = await prfSecret(rec.credId);
+    const raw = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(rec.iv) }, wrapKey, unb64(rec.wrapped));
+    await unlocked(await crypto.subtle.importKey("raw", raw, "AES-GCM", true, ["decrypt"]));
+  } catch (e) {
+    $("lockErr").textContent = e.name === "NotAllowedError" ? "Fingerprint cancelled. Use the passcode, or try again." : String(e.message || e);
+  }
+}
+
+// ---------- lock / unlock
+async function unlockPass(ev) {
+  ev.preventDefault();
+  const pass = normPass($("pass").value);
+  if (pass.length < 19) { $("lockErr").textContent = "The passcode is 16 letters and numbers."; return; }
+  $("passBtn").disabled = true; $("lockErr").textContent = "Unlocking...";
+  try {
+    const { blob } = await fetchBlob();
+    const key = await keyFromPass(pass, blob);
+    await open(key, blob);                                   // throws if the passcode is wrong
+    await unlocked(key);
+  } catch (e) {
+    $("lockErr").textContent = e.name === "OperationError" ? "That passcode didn't work." : "Couldn't load: " + (e.message || e);
+  } finally { $("passBtn").disabled = false; }
+}
+async function unlocked(key) {
+  dataKey = key; $("pass").value = ""; $("lockErr").textContent = "";
+  $("lock").hidden = true; $("app").hidden = false;
+  $("bioSetup").hidden = !!bioRecord() || !window.PublicKeyCredential;
+  await refresh();
+}
+function lock() {
+  dataKey = null; snap = null; $("view").innerHTML = "";
+  $("app").hidden = true; $("lock").hidden = false;
+  $("bioBtn").hidden = !bioRecord();
+}
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(hideTimer);
+  if (document.hidden && dataKey) hideTimer = setTimeout(lock, LOCK_AFTER_MS);
+});
+
+// ---------- view
+async function refresh() {
+  if (!dataKey) return;
+  $("asof").textContent = "Loading...";
+  try {
+    const { blob, fresh, error } = await fetchBlob();
+    snap = await open(dataKey, blob);
+    render(fresh ? "" : `Offline, showing the last copy (${error})`);
+  } catch (e) {
+    if (e.name === "OperationError") { store.del("money-bio"); lock(); $("lockErr").textContent = "The passcode changed. Enter the new one."; return; }
+    $("asof").textContent = "Couldn't refresh: " + (e.message || e);
+  }
+}
+function render(note) {
+  const s = snap, sts = s.safe_to_spend || {}, pay = s.payday;
+  const upd = new Date(s.generated_at);
+  $("asof").textContent = `Bank balances as of ${day(s.as_of)} · updated ${upd.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` + (note ? ` · ${note}` : "");
+  const left = sts.left ?? 0, usual = sts.usual_per_day || 0, per = sts.per_day ?? 0;
+  const tone = left < 0 ? "bad" : per < usual * 0.75 ? "warn" : "good";
+  const cards = [];
+  cards.push(`<div class="card"><h2>Safe to spend until payday</h2>
+    <div class="big ${tone}">${money(left)}</div>
+    <div class="muted">${pay ? `${cents(per)}/day for ${pay.days_away} days · usual ${cents(usual)}/day` : ""}</div>
+    <div class="row"><span>Checking available</span><b>${cents(sts.checking ?? 0)}</b></div>
+    <div class="row"><span>Bills before payday</span><b>-${cents(sts.bills_before_payday ?? 0)}</b></div>
+    ${pay ? `<div class="row"><span>Next paycheck · ${day(pay.date)}</span><b>${cents(pay.amount)}</b></div>` : ""}</div>`);
+  cards.push(`<div class="card"><h2>Accounts</h2>${(s.cash || []).map((a) => `<div class="row"><span>${esc(a.account)}</span><b>${cents(a.balance)}</b></div>`).join("")}
+    <p class="muted">${esc((s.cash || [])[0]?.source || "")}${(s.cash || [])[0]?.posted_through ? ` · posted through ${day(s.cash[0].posted_through)}` : ""}</p></div>`);
+  if ((s.pending || []).length) cards.push(`<div class="card"><h2>Pending in checking</h2>${s.pending.map((p) => `<div class="row"><span>${esc(p.payee)} <span class="muted">${day(p.date)}</span></span><b>${cents(p.amount)}</b></div>`).join("")}</div>`);
+  cards.push(`<div class="card"><h2>Bills before payday</h2>${(s.upcoming || []).length ? s.upcoming.map((b) => `<div class="row"><span>${esc(b.name)} <span class="muted">${day(b.date)}</span></span><b>${cents(b.amount)}</b></div>`).join("") : `<p class="muted">None.</p>`}</div>`);
+  const sp = (s.spending || []).filter((r) => r.group !== "Bills" && r.spent > 0);
+  if (sp.length) cards.push(`<div class="card"><h2>This month vs usual</h2>${sp.map((r) => {
+      const pct = r.usual > 0 ? Math.min(100, r.spent / r.usual * 100) : 100;
+      return `<div style="padding:6px 0"><div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(r.category)}</span><span class="muted">${money(r.spent)} of ${money(r.usual)}</span></div><div class="bar"><i class="${r.spent > r.usual ? "over" : ""}" style="width:${pct}%"></i></div></div>`;
+    }).join("")}<p class="muted">Usual = average month over the last 3 months.</p></div>`);
+  const debts = (s.debts || []).filter((d) => d.balance > 0);
+  if (debts.length) cards.push(`<div class="card"><h2>Debts</h2>${debts.map((d) => `<div class="row"><span>${esc(d.debt)}${d.promo_ends ? ` <span class="pill">ends ${day(d.promo_ends)}</span>` : ""}</span><b>${money(d.balance)}</b></div>`).join("")}</div>`);
+  if ((s.paychecks || []).length) cards.push(`<div class="card"><h2>Next paychecks</h2>${s.paychecks.map((p) => `<div class="row"><span>${day(p.date)} <span class="muted">${esc(p.note)}</span></span><b>${cents(p.amount)}</b></div>`).join("")}</div>`);
+  $("view").innerHTML = cards.join("");
+}
+
+// ---------- wire up
+$("passForm").addEventListener("submit", unlockPass);
+$("bioBtn").addEventListener("click", unlockBio);
+$("bioSetupBtn").addEventListener("click", setupBio);
+$("lockBtn").addEventListener("click", lock);
+$("refreshBtn").addEventListener("click", refresh);
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if (!matchMedia("(display-mode: standalone)").matches) $("installHint").textContent = "Tip: in Chrome's menu, choose \"Add to Home screen\" or \"Install app\" to get a Money icon.";
+lock();
+if (bioRecord()) setTimeout(() => unlockBio(), 300);
+</script>
+</body>
+</html>
