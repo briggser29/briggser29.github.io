@@ -263,7 +263,7 @@ function render(note) {
   const pays = s.payments || [];
   if (pays.length) {
     const today = new Date().toLocaleDateString("en-CA");
-    cards.push(`<div class="card"><h2>Debt payments</h2>${pays.map((p) => `<div class="row"><span>${p.date === today ? `<span class="pill">Today</span> ` : ""}${esc(p.pay_to)} <span class="muted">${day(p.date)}</span><br><span class="muted">Have ${money(p.have_first)} in checking first${p.from_personal_savings > 0 ? ` · move ${money(p.from_personal_savings)} from Personal Savings` : ""}</span></span><b>${cents(p.amount)}</b></div>`).join("")}</div>`);
+    cards.push(`<div class="card"><h2>Debt payments</h2>${pays.map((p) => `<div class="row"><span>${p.date === today ? `<span class="pill">Today</span> ` : ""}${esc(p.pay_to)} <span class="muted">${day(p.date)}</span><br><span class="muted">${p.skip ? "Skip for now: paid from a later check" : `Have ${money(p.have_first)} in checking first`}${!p.skip && p.from_personal_savings > 0 ? ` · move ${money(p.from_personal_savings)} from Personal Savings` : ""}</span></span><b>${p.skip ? "Skip" : cents(p.amount)}</b></div>`).join("")}</div>`);
   }
   cards.push(`<div class="card"><h2>Accounts</h2>${(s.cash || []).map((a) => `<div class="row"><span>${esc(a.account)}</span><b>${cents(a.balance)}</b></div>`).join("")}
     <p class="muted">${esc((s.cash || [])[0]?.source || "")}${(s.cash || [])[0]?.posted_through ? ` · posted through ${day(s.cash[0].posted_through)}` : ""}</p></div>`);

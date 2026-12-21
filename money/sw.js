@@ -1,6 +1,6 @@
 // Briggs Money service worker: caches the app's own files so it opens instantly and offline.
 // Financial data is never cached here: the page keeps only the ENCRYPTED snapshot, in its own storage.
-const SHELL = 'briggs-money-v2';
+const SHELL = 'briggs-money-v3';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png'];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES))); self.skipWaiting(); });
